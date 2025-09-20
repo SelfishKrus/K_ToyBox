@@ -11,7 +11,13 @@ Shader "KrusShader/Template/Unlit"
 
         Pass
         {
-            Tags {"LightMode"="UniversalForward"}
+            Tags
+            {
+                "RenderPipeline"="UniversalPipeline"
+                "RenderType"="Opaque"
+                "UniversalMaterialType" = "Unlit"
+                "Queue"="Background"
+            }
 
             HLSLPROGRAM
             #pragma vertex vert
