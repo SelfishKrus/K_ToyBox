@@ -75,8 +75,7 @@ ModelImporter:
     legacyComputeAllNormalsFromSmoothingGroupsWhenMeshHasBlendShapes: 0
     blendShapeNormalImportMode: 1
     normalSmoothingSource: 0
-  referencedClips:
-  - cb126ec2ab7e5f244a920c7b716df03a
+  referencedClips: []
   importAnimation: 1
   humanDescription:
     serializedVersion: 3
