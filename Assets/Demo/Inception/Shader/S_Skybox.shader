@@ -33,7 +33,7 @@ Shader "Unlit/Inception/PanoramaSkybox"
                 "RenderPipeline"="UniversalPipeline"
                 "RenderType"="Opaque"
                 "UniversalMaterialType" = "Unlit"
-                "Queue"="Background"
+                "Queue"="Geometry"
             }
             
             // Render States
@@ -41,17 +41,6 @@ Shader "Unlit/Inception/PanoramaSkybox"
             Blend SrcAlpha OneMinusSrcAlpha
             ZTest LEqual
             ZWrite On
-            
-            Stencil
-            {
-                Ref [_StencilRef]
-                Comp [_StencilComp]
-                Pass [_StencilPass]
-                Fail [_StencilFail]
-                ZFail [_StencilZFail]
-                ReadMask [_StencilReadMask]
-                WriteMask [_StencilWriteMask]
-            }
 
             HLSLPROGRAM
             #pragma vertex vert

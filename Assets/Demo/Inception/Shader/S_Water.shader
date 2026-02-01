@@ -6,10 +6,21 @@ Shader "Unlit/Inception/Water"
         _WaterNormalMap ("Water Normal Map", 2D) = "" {}
         _NormalScale ("Normal Scale", Range(0,5)) = 1.0
         _UvScale ("UV Scale", Float) = 1.0
-
+        _SpeedU ("Speed U", Float) = 0.0
+        _SpeedV ("Speed V", Float) = 0.0
+        
         [Header(Sphere Mask)]
         _Radius("Radius", Range(0,1)) = 0.3
         _Range("Range", Range(0,1)) = 0.1
+
+        [Header(Reflection)]
+        _ReflectionTexture("Reflection Texture", 2D) = "white" {}
+        _DstThreshold("Distance Threshold", Float) = 50.0
+
+        [Header(Foam)]
+        _FoamRange("Foam Range", Float) = 5.0
+        _FoamSmoothness("Foam Smoothness", Float) = 1.0
+        _FoamColor("Foam Color", Color) = (1,1,1,1)
         
         [Header(Render Settings)]
         [Enum(UnityEngine.Rendering.CullMode)] _Cull("Cull Mode", Float) = 2.0
@@ -64,6 +75,7 @@ Shader "Unlit/Inception/Water"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/Shaders/LitInput.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/Shaders/LitGBufferPass.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
             #include "KShaderLib.hlsl"
             #include "KWater.hlsl"
 
@@ -90,9 +102,30 @@ Shader "Unlit/Inception/Water"
             float _Range;
             float _NormalScale;
             float _UvScale;
+            float _SpeedU;
+            float _SpeedV;
+            float _DstThreshold;
+            float _FoamRange;
+            float _FoamSmoothness;
+            half4 _FoamColor;
             CBUFFER_END
 
             TEXTURE2D(_WaterNormalMap);    SAMPLER(sampler_WaterNormalMap);
+            TEXTURE2D(_ReflectionTexture);    SAMPLER(sampler_ReflectionTexture);
+            TEXTURE2D(_WaterHeightMap);    SAMPLER(sampler_WaterHeightMap);
+            float3 _MainCamPos;
+            float _IsPlanarReflectionEnabled;
+            float _HeightIntensity;
+            float _DetailHeightIntensity;
+            float _HeightMapTiling;
+            float _DetailHeightMapTiling;
+            float _WaterSpeedX;
+            float _WaterSpeedY;
+            float _PlanarReflectionDistortionIntensity;
+            float _PlanarReflectionOffsetX;
+            float _PlanarReflectionOffsetY;
+            TEXTURE2D(_WaterDetailHeightMap);    SAMPLER(sampler_WaterDetailHeightMap);
+
 
             VaryingsWater vert (AttributesWater IN)
             {
@@ -109,7 +142,9 @@ Shader "Unlit/Inception/Water"
             {   
                 // shading variables 
                 half3 camDir = normalize(_WorldSpaceCameraPos - IN.posWS);
-                float2 uv = IN.uv * _UvScale;
+                float2 uvTemp = (IN.uv + float2(_WaterSpeedX, _WaterSpeedY) * _Time.x);
+                float2 uv = uvTemp * _HeightMapTiling;
+                float2 detailUV = uvTemp * _DetailHeightMapTiling;
                 // normal 
                 // normal - tangent 
                 half3 normalTS = SAMPLE_TEXTURE2D(_WaterNormalMap, sampler_WaterNormalMap, uv).xyz * 2 - 1;
@@ -122,19 +157,45 @@ Shader "Unlit/Inception/Water"
                 float3 pixelNormalWS  = mul(m_tangentToWorld, normalTS);
                 // shading variables 
                 half NoV = saturate(dot(pixelNormalWS, camDir));
+                half height = SAMPLE_TEXTURE2D(_WaterHeightMap, sampler_WaterHeightMap, uv).r * _HeightIntensity;
+                half detailHeight = SAMPLE_TEXTURE2D(_WaterDetailHeightMap, sampler_WaterDetailHeightMap, detailUV).r;
+
+                // planar reflection 
+                float2 screenUV = IN.pos.xy / _ScaledScreenParams.xy;
+                float2 screenMirroredUV = float2(1.0 - screenUV.x, screenUV.y);
+                screenMirroredUV += lerp(-1, 1, height) * _PlanarReflectionDistortionIntensity + float2(_PlanarReflectionOffsetX, _PlanarReflectionOffsetY);
+                half3 planarSpecular = SAMPLE_TEXTURE2D(_ReflectionTexture, sampler_ReflectionTexture, screenMirroredUV).rgb;
                 
                 // env specular 
-                half3 reflectDir = reflect(-camDir, pixelNormalWS);
+                half3 normalOffsetWS = normalize(IN.vertexNormalWS + (height) * half3(1,0,1));
+                half3 reflectDir = reflect(-camDir, normalOffsetWS);
                 half3 envSpecular = GlossyEnvironmentReflection(reflectDir, 0, 1.0);
+
+                // final specular 
+                float distanceToCamera = length(_MainCamPos.xyz - IN.posWS.xyz);
+                // half3 finalReflectionCol = lerp(planarSpecular, envSpecular, smoothstep(_DstThreshold, _DstThreshold + 10, distanceToCamera));
+                half3 finalReflectionCol = planarSpecular;
 
                 // sphere mask 
                 half sphereMask = SphereMask(IN.uv, float2(0.5,0.5), _Radius, _Range);
 
                 // fresnel 
-                half F = F_Schlick(0.08, 1.0, NoV);
+                half F = F_Schlick_Wrapped(IN.posWS, normalOffsetWS, _WorldSpaceCameraPos);
+
+                // depth 
+                float sceneDepth = SampleSceneDepth(screenUV);
+                sceneDepth = LinearEyeDepth(sceneDepth, _ZBufferParams);
+                float3 posVS = TransformWorldToView(IN.posWS);
+                float pixelDepth = sceneDepth - abs(posVS.z);
+                float threshold = _FoamRange - (height + detailHeight *_DetailHeightIntensity) * 2;
+                half foamMask = 1 - smoothstep(threshold, threshold + _FoamSmoothness, pixelDepth);
+
+                half3 foam = _FoamColor.rgb * foamMask;
                 
-                half3 col = envSpecular;
-                half alpha = sphereMask * F;
+                // half3 col = envSpecular;
+                half3 col = finalReflectionCol + foam;
+                half alpha = sphereMask * lerp(F, 1.0, foamMask);
+
                 return half4(col, alpha);
             }
             ENDHLSL

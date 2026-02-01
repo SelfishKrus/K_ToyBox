@@ -2,7 +2,8 @@ Shader "Unlit/Inception/Portal"
 {
     Properties
     {
-        _MainTex ("Texture", 2D) = "white" {}
+        _InnerCameraRenderTarget ("Texture", 2D) = "white" {}
+        _IsMirrored("Is Mirrored", Range(0,1)) = 0.0
 
         [Header(Stencil Settings)]
         [IntRange] _StencilRef("Stencil Reference", Range(0, 255)) = 0
@@ -17,6 +18,9 @@ Shader "Unlit/Inception/Portal"
     {
         Tags { "RenderType"="Opaque" "RenderPipeline"="UniversalRenderPipeline" "Queue"="Geometry"}
         LOD 100
+        Cull Off
+        Blend SrcAlpha OneMinusSrcAlpha
+        ZWrite On
 
         Pass
         {
@@ -25,7 +29,7 @@ Shader "Unlit/Inception/Portal"
                 "RenderPipeline"="UniversalPipeline"
                 "RenderType"="Opaque"
                 "UniversalMaterialType" = "Unlit"
-                "Queue"="Background"
+                "Queue"="Geometry"
             }
 
             Stencil
@@ -44,38 +48,58 @@ Shader "Unlit/Inception/Portal"
             #pragma fragment frag
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "KWater.hlsl"
 
             struct Attributes
             {
                 float4 posOS : POSITION;
                 float2 uv : TEXCOORD0;
+                float3 normalOS : NORMAL;
             };
 
             struct Varyings
             {
                 float2 uv : TEXCOORD0;
                 float4 pos : SV_POSITION;
+                float3 posWS : TEXCOORD1;
+                float3 normalWS : TEXCOORD2;
             };
 
             CBUFFER_START(UnityPerMaterial)
-            float4 _MainTex_ST;
+            float4 _InnerCameraRenderTarget_ST;
+            float _IsMirrored;
             CBUFFER_END
 
-            TEXTURE2D(_MainTex);    SAMPLER(sampler_MainTex);
+            TEXTURE2D(_InnerCameraRenderTarget);    SAMPLER(sampler_InnerCameraRenderTarget);
+
+            float3 _MainCamPos;
+            float _IsFacingPortal;
+            float _IsAtFrontOfPortal;
 
             Varyings vert (Attributes IN)
             {
                 Varyings OUT;
-                OUT.pos = TransformObjectToHClip(IN.posOS.xyz);
+                // add WPO if cam facing portal 
+                float3 posWS = TransformObjectToWorld(IN.posOS.xyz);
+                half3 camDirWS = normalize(_MainCamPos.xyz - posWS);
+                posWS += step(0.5, _IsFacingPortal) * -camDirWS * 0.15;
+
+                OUT.pos = TransformWorldToHClip(posWS);
                 OUT.uv = IN.uv;
+                OUT.posWS = posWS;
+                OUT.normalWS = TransformObjectToWorldNormal(IN.normalOS);
                 return OUT;
             }
 
             half4 frag (Varyings IN) : SV_Target
             {
-                
-                half3 col = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, IN.uv).rgb;
-                return half4(col, 1);
+                half2 screenUV = IN.pos / _ScaledScreenParams.xy;
+                // screenUV.y = lerp(screenUV.y, 1.0 - screenUV.y, _IsMirrored);
+                half3 col = SAMPLE_TEXTURE2D(_InnerCameraRenderTarget, sampler_InnerCameraRenderTarget, screenUV).rgb;
+
+                half3 waterNormalWS = half3(0,1,0);
+                half alpha = smoothstep(-.1, .1, IN.posWS.y);
+                return half4(col, alpha);
             }
             ENDHLSL
         }

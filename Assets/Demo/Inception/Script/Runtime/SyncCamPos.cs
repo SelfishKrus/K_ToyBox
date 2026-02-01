@@ -8,15 +8,13 @@ public class SyncCamPos : MonoBehaviour
     [SerializeField] private Transform _outerWorldTransform;
     [SerializeField] private Transform _innerWorldTransform;
 
-    [SerializeField] private Transform _cameraOuterRelativeTransform;
+    public bool isAtInnerWorld = true;
 
     // Start is called before the first frame update
     void Start()
     {   
-        _cameraOuterRelativeTransform = new GameObject("CameraOuterRelativeTransform").transform;
-        _cameraOuterRelativeTransform.hideFlags = HideFlags.HideInHierarchy;
-
         CopyMainCameraSettings();
+        isAtInnerWorld = true;
     }
 
     // Update is called once per frame
@@ -25,9 +23,7 @@ public class SyncCamPos : MonoBehaviour
         if (_cameraOuterWorld == null || _outerWorldTransform == null || _innerWorldTransform == null)
             return;
         
-        GetMainCamTransformInOuterWorld();
         MirrorCamTransformInInnerWorld();
-
     }
 
     private void CopyMainCameraSettings()
@@ -43,29 +39,30 @@ public class SyncCamPos : MonoBehaviour
         thisCam.orthographicSize = _cameraOuterWorld.orthographicSize;
     }
 
-    private void GetMainCamTransformInOuterWorld()
-    {
-        Vector3 cameraOuterRelativePos = _outerWorldTransform.InverseTransformPoint(_cameraOuterWorld.transform.position);
-        Quaternion cameraOuterRelativeRot = Quaternion.Inverse(_outerWorldTransform.rotation) * _cameraOuterWorld.transform.rotation;
-        
-        _cameraOuterRelativeTransform.position = cameraOuterRelativePos;
-        _cameraOuterRelativeTransform.rotation = cameraOuterRelativeRot;
-        _cameraOuterRelativeTransform.localScale = Vector3.one;
-    }
-
     private void MirrorCamTransformInInnerWorld()
     {
-        transform.position = _innerWorldTransform.TransformPoint(_cameraOuterRelativeTransform.position);
-        transform.rotation = _innerWorldTransform.rotation * _cameraOuterRelativeTransform.rotation;
+        transform.SetLocalPositionAndRotation(_cameraOuterWorld.transform.localPosition, _cameraOuterWorld.transform.localRotation);
     }
 
-    private void PrintDebugInfo()
+    public void SwapCamera()
     {
-        // print target camera transform 
-        if (_cameraOuterWorld != null)
+        if (isAtInnerWorld)
         {
-            Debug.Log("Target Camera Position: " + _cameraOuterWorld.transform.position);
-            Debug.Log("Target Camera Rotation: " + _cameraOuterWorld.transform.rotation);
+            Vector3 localPos = transform.localPosition;
+            Quaternion localRot = transform.localRotation;
+
+            transform.SetParent(_outerWorldTransform);
+            transform.SetLocalPositionAndRotation(localPos, localRot);
+            isAtInnerWorld = false;
+        }
+        else
+        {
+            Vector3 localPos = transform.localPosition;
+            Quaternion localRot = transform.localRotation;
+
+            transform.SetParent(_innerWorldTransform);
+            transform.SetLocalPositionAndRotation(localPos, localRot);
+            isAtInnerWorld = true;
         }
     }
 }
